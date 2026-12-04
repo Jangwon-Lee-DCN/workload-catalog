@@ -7,7 +7,7 @@ metadata:
     app: ims-scscf
     app.kubernetes.io/part-of: ims-lab
   annotations:
-    argocd.argoproj.io/sync-wave: '0'
+    argocd.argoproj.io/sync-wave: '2'
 spec:
   nodeSelector:
     kubernetes.io/hostname: '@{core-node-name}'
@@ -45,7 +45,13 @@ spec:
           valueFrom:
             secretKeyRef:
               name: ims-db-auth
-              key: root-password
+              key: kamailio-password
+      readinessProbe:
+        tcpSocket:
+          host: '@{core-worker-ip}'
+          port: 6060
+        periodSeconds: 3
+        timeoutSeconds: 2
   dnsPolicy: None
   dnsConfig:
     nameservers:

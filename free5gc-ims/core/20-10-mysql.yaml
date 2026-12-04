@@ -29,6 +29,7 @@ spec:
         - docker-entrypoint.sh
         - mysqld
         - --bind-address=@{core-worker-ip}
+        - --mysqlx=OFF
       resources:
         requests:
           cpu: 100m
@@ -39,14 +40,14 @@ spec:
       volumeMounts:
         - name: data
           mountPath: /var/lib/mysql
+        - name: socket
+          mountPath: /var/run/mysqld
       env:
         - name: MYSQL_ROOT_PASSWORD
           valueFrom:
             secretKeyRef:
               name: ims-db-auth
               key: root-password
-        - name: MYSQL_ROOT_HOST
-          value: '%'
       readinessProbe:
         tcpSocket:
           host: '@{core-worker-ip}'
@@ -61,6 +62,10 @@ spec:
       - name: ndots
         value: '1'
   volumes:
+    - name: socket
+      hostPath:
+        path: /var/run/ims-mysql
+        type: DirectoryOrCreate
     - name: data
       hostPath:
         path: /var/lib/ims-lab/mysql

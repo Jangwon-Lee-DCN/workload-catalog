@@ -113,7 +113,7 @@ Core·Edge·GPU 노드 생성은 병렬로 시작할 수 있다. 연결 컨트�
 | CPU 노드 | Kubernetes 1.32.0, Ubuntu 22.04 CAPA AMI `ami-045715a39cc1c8a78`, control-plane `t3.large`, worker `c5.4xlarge`, root 100 GiB. |
 | GPU | `gpu-cluster`로 별도 노드 생성·모델 배포 후 `gpu-bindings`로 Edge 자동 연결. [GPU 순서](../../../free5gc-ims/gpu/README.md). |
 
-Private subnet의 인터넷 경로는 NAT VM이 `running` 상태이고 IPv4 forwarding·MASQUERADE 설정이 완료된 뒤 등록한다. Worker 공용 보안 그룹에는 `kubernetes.io/cluster/core=shared`, `kubernetes.io/cluster/edge=shared` 태그를 설정한다. ENI 보존용 보안 그룹에는 이 태그를 설정하지 않는다.
+Private·N6 subnet의 외부 경로는 공개 subnet의 정상 NAT Gateway 또는 NAT VM을 사용한다. NAT Gateway는 EIP를 갖는 공개 subnet에 생성하고 그 subnet의 `0.0.0.0/0`은 IGW를 유지한다. N6 subnet은 별도 라우팅 테이블에 연결하고 `0.0.0.0/0`을 해당 NAT로 설정한다. NAT VM을 쓰면 `running`·IPv4 forwarding·MASQUERADE 설정을 확인한다. 라우트 상태는 `active`여야 하며 `blackhole`은 교체한다. NAT를 N6 안에 만들고 N6 기본 경로를 자기 NAT로 지정하지 않는다. Worker 공용 보안 그룹에는 `kubernetes.io/cluster/core=shared`, `kubernetes.io/cluster/edge=shared` 태그를 설정한다. ENI 보존용 보안 그룹에는 이 태그를 설정하지 않는다.
 
 ```bash
 kubectl --context management get repositories.config.porch.kpt.dev

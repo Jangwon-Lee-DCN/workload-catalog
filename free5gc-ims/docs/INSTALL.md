@@ -29,6 +29,8 @@
 
 **기존 주소 계획을 그대로 쓰면 Core·Edge 서비스의 설정 대부분은 바꾸지 않는다.** 새로 생성한 AWS 리소스 ID, 관리 Gitea 주소, 공개 웹 접속값만 해당 단계에서 맞춘다.
 
+Core 패키지 게시 전에 [MySQL용 SG 수동 설정](#mysql-접근용-aws-security-group-수동-설정)을 완료한다. 패키지는 AWS SG를 생성·변경하거나 노드 방화벽을 설치하지 않는다.
+
 ## 3. 단계별 패키지 배포
 
 아래 패키지 경로는 이 저장소의 루트를 기준으로 한다. 실제 파일명은 `setters.yaml`이다.
@@ -78,6 +80,84 @@ HTTPS 인증서와 NLB는 Edge 패키지에서 생성한다. 인증서 파일을
 A6는 B4 완료를 기다리지 않고 게시한다. B4가 GPU 공개 API 주소·토큰을 Edge에 전달하면 대기 중인 전화·검사 서비스가 기동한다. GPU 주소·토큰을 Core·Edge의 `setters.yaml`에 직접 입력하지 않는다.
 
 ## 5. 완료 확인
+
+### MySQL 접근용 AWS Security Group 수동 설정
+
+MySQL은 Core worker의 기본 ENI 사설 IP(`core-worker-ip`, 기본 `172.31.81.10`)에서 TCP 3306을 수신한다. 같은 ENI에 공인 IP가 연결되어 있으면 사설 IP에 바인딩했더라도 SG가 허용하는 경우 공인 IP를 통해 접속할 수 있다. 기본 비밀번호를 유지하는 설치에서는 MySQL 포트를 인터넷에 공개하지 않는다. Core 패키지를 게시하기 전에 아래 설정을 완료한다.
+
+| 항목 | 설정값 |
+|---|---|
+| 적용 대상 | Core worker의 `core-worker-ip`를 가진 ENI에 연결된 모든 Security Group. |
+| MySQL 허용 규칙 | 인바운드 `TCP / 3306 / 172.31.0.0/16`. 다른 주소 계획이면 실제 설치 VPC의 IPv4 CIDR로 변경. |
+| MySQL X Protocol | 패키지가 비활성화하므로 TCP 33060 인바운드 규칙은 추가하지 않음. |
+| 외부 공개 규칙 | 3306·33060을 포함하는 `0.0.0.0/0` 및 `::/0` 규칙 제거·축소. 전체 TCP·전체 트래픽 허용 규칙도 포함. |
+| 다른 데모 기능 | SSH·HTTPS·SIP·RTP·Kubernetes 통신에 필요한 포트와 허용 대역은 별도 규칙으로 유지. |
+
+AWS 콘솔에서 다음 순서로 직접 설정한다.
+
+1. **EC2 → 인스턴스 → Core worker → 네트워킹 → 네트워크 인터페이스**에서 사설 IP `172.31.81.10`을 가진 ENI를 선택한다.
+2. 해당 ENI의 **보안 그룹**을 모두 확인한다. 보안 그룹이 여러 개면 각 그룹의 허용 규칙이 합산된다. 제한용 SG를 하나 추가하는 것만으로 기존 공개 규칙이 차단되지는 않는다.
+3. **보안 그룹 → 인바운드 규칙 편집 → 규칙 추가**에서 아래 값을 입력한다.
+
+   | 콘솔 입력란 | 입력값 |
+   |---|---|
+   | 유형 | MySQL/Aurora 또는 사용자 지정 TCP. |
+   | 프로토콜 | TCP. |
+   | 포트 범위 | `3306`. |
+   | 소스 유형 | 사용자 지정. |
+   | 소스 | `172.31.0.0/16`. |
+
+4. 연결된 모든 SG에서 DB 포트를 포함하는 인터넷 전체 허용 규칙을 제거한다. 기존 전체 트래픽 공개 규칙이 있다면 필요한 서비스 포트별 규칙으로 나눈다. 다른 ENI·인스턴스에서도 공유하는 SG이면 그 대상에 필요한 포트도 유지한다.
+5. 저장 후 VPC 내부의 Edge P-CSCF → Core MySQL 접속은 허용되고, VPC 외부에서 Core 공인 IP의 3306 접속은 허용되지 않는지 확인한다. 33060도 외부에 열려 있지 않아야 한다.
+
+VPC CIDR 허용은 해당 대역 전체에 DB 접속을 허용하는 방식이다. 이 설치에서는 주소별 규칙 관리 대신 해당 범위를 사용한다. 위 작업은 AWS에서 수동 수행하며 KPT·CAPA 자동화에는 포함하지 않는다.
+
+### DB 보호·초기화 순서
+
+| 순서 | 패키지 리소스 | 동작 |
+|---|---|---|
+| 1 | AWS Security Group 수동 설정 | 설치자가 Core MySQL ENI의 TCP 3306을 VPC CIDR에만 허용하고 DB 외부 공개 규칙을 제거. |
+| 2 | `ims-mysql` | 노드의 `/var/lib/ims-lab/mysql` 데이터를 사용. MySQL X Protocol 비활성화. |
+| 3 | `ims-db-bootstrap` Job, sync wave 1 | 같은 노드의 Unix socket으로 DB·서비스 계정 생성. 원격 `root@%` 제거. |
+| 4 | HSS·I/S-CSCF, sync wave 2 | 서비스별 계정으로 DB 접속 후 테이블과 서비스를 초기화. Edge P-CSCF도 자기 DB 계정으로 접속할 때까지 대기. |
+| 5 | `ims-provision-hss`, sync wave 5 | HSS API를 통해 1001·1002·1003 가입자 등록. 기존 가입자는 재사용. |
+
+`mysql-password`, `kamailio-password`, `hss-password` 기본값은 `password`로 유지한다. MySQL Pod에는 방화벽 initContainer·sidecar가 없으며, 패키지가 노드 iptables 규칙을 변경하지 않는다.
+
+```bash
+kubectl --kubeconfig core.kubeconfig -n ims-lab wait --for=condition=complete job/ims-db-bootstrap --timeout=600s
+kubectl --kubeconfig core.kubeconfig -n ims-lab logs job/ims-db-bootstrap
+# IMS databases and service accounts ready
+kubectl --kubeconfig core.kubeconfig -n ims-lab wait --for=condition=complete job/ims-provision-hss --timeout=600s
+```
+
+기존 설치를 갱신할 때 MySQL·HSS·I/S-CSCF·P-CSCF는 단독 Pod이므로 변경된 volume·환경 변수는 실행 중 Pod에 덮어쓸 수 없다. 통화를 종료한 후 Git 원본을 갱신하고, ArgoCD에서 해당 Pod를 삭제·재생성한다. `ims-mysql`의 hostPath 데이터 디렉터리는 삭제하지 않는다. 서비스 비밀번호가 기존 DB와 같아야 한다. 완료된 초기화 Job은 일반 Sync로 재실행되지 않는다. DB 복구가 필요하면 완료된 DB 초기화·가입자 Job을 순서대로 다시 실행한다.
+
+### UE → N6 → GPU 공개 API 경로
+
+| 대상 | 필요한 설정 |
+|---|---|
+| 공개 서브넷 | Public NAT Gateway와 EIP 배치. 라우팅 테이블의 `0.0.0.0/0`은 Internet Gateway. |
+| N6 서브넷 | N6용 라우팅 테이블에 연결. `0.0.0.0/0`은 위 공개 서브넷의 NAT Gateway. |
+| NAT 경로 | 라우트 상태 `active`. 삭제된 NAT를 가리키는 `blackhole` 경로 교체. |
+
+NAT Gateway를 N6 서브넷 안에 만들고 그 서브넷의 기본 경로를 자기 NAT로 지정하지 않는다. 공개 서브넷과 N6 서브넷의 라우팅 테이블은 구분한다. NAT·라우팅 테이블은 AWS 선행 리소스이며 Core·Edge KPT 패키지가 생성하지 않는다.
+
+UE → N6 경로 확인은 Edge 클러스터에서 실행한다. GPU 주소는 연결 패키지가 주입한 파일에서 읽으며 별도 입력하지 않는다.
+
+```bash
+kubectl --kubeconfig edge.kubeconfig -n ims-lab exec ims-ue-1 -c generation-adapter -- python3 -c '
+import http.client, pathlib, urllib.parse
+u = urllib.parse.urlsplit(pathlib.Path("/gpu-credentials/gpu-api").read_text().strip())
+ip = "10.1.0.1"
+c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=7, source_address=(ip, 0))
+c.request("GET", "/healthz")
+r = c.getresponse()
+print(r.status, r.read().decode())'
+# 200 {"ok":true,"role":"gpu"}
+```
+
+위 명령의 source address는 UE 1의 기본 터널 IP `10.1.0.1`이다. UE 주소 계획을 변경했다면 해당 Pod의 `uesimtun0` 주소를 사용한다. Edge 노드나 MEC에서 성공한 연결만으로 UE의 N6 경로를 확인한 것으로 보지 않는다.
 
 | 위치 | 확인할 상태 |
 |---|---|

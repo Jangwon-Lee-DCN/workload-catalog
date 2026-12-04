@@ -46,7 +46,7 @@ spec:
           valueFrom:
             secretKeyRef:
               name: ims-db-auth
-              key: root-password
+              key: kamailio-password
       securityContext:
         capabilities:
           add:

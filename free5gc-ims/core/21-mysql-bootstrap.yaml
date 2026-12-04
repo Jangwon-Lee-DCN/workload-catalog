@@ -1,0 +1,54 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ims-db-bootstrap
+  namespace: ims-lab
+  annotations:
+    argocd.argoproj.io/sync-wave: '1'
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: '@{core-node-name}'
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: mysql:8.0.40
+          command:
+            - bash
+            - -ec
+            - |
+              # Root is used only through the node-local Unix socket.
+              until mysql --protocol=socket -u root -e 'SELECT 1' >/dev/null 2>&1; do sleep 2; done
+              mysql --protocol=socket -u root <<'SQL'
+              CREATE DATABASE IF NOT EXISTS ims_hss_db;
+              CREATE DATABASE IF NOT EXISTS icscf;
+              CREATE DATABASE IF NOT EXISTS scscf;
+              CREATE DATABASE IF NOT EXISTS pcscf;
+              CREATE USER IF NOT EXISTS 'pyhss'@'%' IDENTIFIED WITH mysql_native_password BY '@{hss-password}';
+              CREATE USER IF NOT EXISTS 'icscf'@'%' IDENTIFIED WITH mysql_native_password BY '@{kamailio-password}';
+              CREATE USER IF NOT EXISTS 'scscf'@'%' IDENTIFIED WITH mysql_native_password BY '@{kamailio-password}';
+              CREATE USER IF NOT EXISTS 'pcscf'@'%' IDENTIFIED WITH mysql_native_password BY '@{kamailio-password}';
+              GRANT ALL ON ims_hss_db.* TO 'pyhss'@'%';
+              GRANT ALL ON icscf.* TO 'icscf'@'%';
+              GRANT ALL ON scscf.* TO 'scscf'@'%';
+              GRANT ALL ON pcscf.* TO 'pcscf'@'%';
+              DROP USER IF EXISTS 'root'@'%';
+              SQL
+              echo 'IMS databases and service accounts ready'
+          env:
+            - name: MYSQL_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: ims-db-auth
+                  key: root-password
+          volumeMounts:
+            - name: socket
+              mountPath: /var/run/mysqld
+      volumes:
+        - name: socket
+          hostPath:
+            path: /var/run/ims-mysql
+            type: DirectoryOrCreate

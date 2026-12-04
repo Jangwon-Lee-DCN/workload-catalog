@@ -63,3 +63,14 @@ Porch 게시·입력 절차는 [설치 절차](docs/INSTALL.md), 환경 값은 [
 음성 생성 기본값은 `gpu_local`이다. 관리 클러스터의 `gpu-bindings` 패키지가 GPU API 공개 주소와 토큰을 Edge Secret으로 전달하면 생성 WAV는 송신 UE로 반환돼 실제 통화 경로로 송출된다. 판별은 `inspection-enabled`로 활성화한다. ElevenLabs 키는 기본 경로에 사용하지 않는다.
 
 GPU 패키지는 [GPU 설치 절차](gpu/README.md)를 따른다. 수정 런타임은 CAPA 부팅 중 고정된 바이너리 이미지에서 설치하고, AISRC 앱·모델·인증 파일은 별도 전달하여 주입한다.
+## 로컬 패키지 검증
+
+아래 검사는 작업 머신의 KPT·Docker에서 실행한다. 데모 클러스터의 리소스를 변경하지 않는다.
+
+```bash
+python3 -m unittest discover -s free5gc-ims/tests -p 'test_*.py'
+python3 free5gc-ims/tests/check_porch_render.py
+python3 free5gc-ims/tests/check_mysql_isolation.py
+```
+
+MySQL 검사는 임시 Docker 네트워크·메모리 DB·소켓 볼륨을 생성하고 종료 시 제거한다. 호스트 포트는 공개하지 않는다. 초기화 반복 실행, 서비스 계정의 DB 권한 분리와 원격 root 차단을 확인한다. AWS SG 설정은 설치자가 [설치 문서](docs/INSTALL.md#mysql-접근용-aws-security-group-수동-설정)에 따라 별도로 진행한다.
